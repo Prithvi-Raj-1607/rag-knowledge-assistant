@@ -1,0 +1,33 @@
+# Document processing
+pymupdf
+python-docx
+
+# Data processing
+pandas
+numpy
+
+# Embeddings and vector search
+sentence-transformers
+faiss-cpu
+
+# LLM integration
+ollama
+
+# Backend API
+fastapi
+uvicorn[standard]
+python-multipart
+
+# Frontend
+streamlit
+requests
+
+# Configuration
+python-dotenv
+
+# Evaluation
+ragas
+
+# Database
+psycopg==3.3.10
+psycopg-binary==3.3.10
