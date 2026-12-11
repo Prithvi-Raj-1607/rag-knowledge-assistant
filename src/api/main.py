@@ -1,15 +1,11 @@
 from src.generation.rag_pipeline import RAGPipeline
 from pydantic import BaseModel
-
 from pathlib import Path
-
 from fastapi import FastAPI, UploadFile, File, HTTPException
-
 from src.embeddings.indexing_service import DocumentIndexingService
-
 from uuid import uuid4
-
 from src.database.conversation_repository import ConversationRepository
+from src.embeddings.embedder import EmbeddingModel
 
 class QuestionRequest(BaseModel):
     question: str
@@ -27,11 +23,19 @@ UPLOAD_DIRECTORY = Path("data/uploads")
 
 SUPPORTED_EXTENSIONS = {".pdf", ".txt", ".docx"}
 
+# Initialize one shared embedding model
+shared_embedder = EmbeddingModel()
+
+# Initialize document indexing service
 indexing_service = DocumentIndexingService(
-    vector_db_directory="vector_db"
+    vector_db_directory="vector_db",
+    embedder=shared_embedder,
 )
+
+# Initialize RAG pipeline using the same model
 rag_pipeline = RAGPipeline(
-    vector_store=indexing_service.vector_store
+    vector_store=indexing_service.vector_store,
+    embedder=shared_embedder,
 )
 
 conversation_repository = ConversationRepository()

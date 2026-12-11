@@ -2,6 +2,7 @@ from src.document_processing.loader import load_document
 from src.embeddings.indexer import DocumentIndexer
 from src.vector_store.faiss_store import FAISSVectorStore
 from pathlib import Path
+from src.embeddings.embedder import EmbeddingModel
 
 class DocumentIndexingService:
     """Manage document loading, indexing and vector storage."""
@@ -9,8 +10,11 @@ class DocumentIndexingService:
     def __init__(self, vector_db_directory: str = "vector_db"):
         self.vector_db_directory = vector_db_directory
 
-        # Initialize the document indexer
-        self.indexer = DocumentIndexer()
+        # Initialize one shared embedding model
+        self.embedder = EmbeddingModel()
+
+        # Pass the shared model to the document indexer
+        self.indexer = DocumentIndexer(embedder=self.embedder)
 
         # Initialize the FAISS vector store
         self.vector_store = FAISSVectorStore(dimension=384)
