@@ -73,7 +73,9 @@ class RAGPipeline:
                 "file": metadata["source"],
                 "page": metadata["page"],
                 "chunk_index": metadata["chunk_index"],
-                "similarity_score": round(result["score"], 4),
+                "semantic_score": round(result["score"], 4),
+                "keyword_score": round(result["keyword_score"], 4),
+                "hybrid_score": round(result["combined_score"], 4),
             }
 
             sources.append(source)
