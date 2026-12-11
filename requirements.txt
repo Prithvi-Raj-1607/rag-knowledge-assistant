@@ -5,6 +5,7 @@ python-docx
 # Data processing
 pandas
 numpy
+scikit-learn
 
 # Embeddings and vector search
 sentence-transformers

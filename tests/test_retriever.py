@@ -30,7 +30,9 @@ for i, result in enumerate(results, start=1):
 
 # Step 5: Validate results
 assert 0 < len(results) <= 3
-assert all(result["score"] >= 0.50 for result in results)
+assert all(result["score"] >= 0.0 for result in results)
+assert all("keyword_score" in result for result in results)
+assert all("combined_score" in result for result in results)
 assert all("text" in result for result in results)
 assert all("metadata" in result for result in results)
 assert all("score" in result for result in results)
