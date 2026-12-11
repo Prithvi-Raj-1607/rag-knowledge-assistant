@@ -1,17 +1,25 @@
-from src.document_processing.loader import load_document
+from src.document_processing.loader import (
+    load_document,
+    SUPPORTED_EXTENSIONS,
+)
 from src.embeddings.indexer import DocumentIndexer
 from src.vector_store.faiss_store import FAISSVectorStore
 from pathlib import Path
 from src.embeddings.embedder import EmbeddingModel
+import hashlib
 
 class DocumentIndexingService:
     """Manage document loading, indexing and vector storage."""
 
-    def __init__(self, vector_db_directory: str = "vector_db"):
+    def __init__(
+        self,
+        vector_db_directory: str = "vector_db",
+        embedder: EmbeddingModel | None = None,
+    ):
         self.vector_db_directory = vector_db_directory
 
         # Initialize one shared embedding model
-        self.embedder = EmbeddingModel()
+        self.embedder = embedder or EmbeddingModel()
 
         # Pass the shared model to the document indexer
         self.indexer = DocumentIndexer(embedder=self.embedder)
@@ -27,28 +35,49 @@ class DocumentIndexingService:
         except FileNotFoundError:
             print("No existing vector database found. Starting fresh.")
 
+        # Add hashes to previously indexed documents
+        self.backfill_existing_hashes()
+
     def index_document(self, file_path: str) -> dict:
         """Load, process and index a document."""
 
-        # Step 1: Load the document
-        documents = load_document(file_path)
+        # Step 1: Validate the document
+        file_path = Path(file_path)
 
-        # Check whether this document is already indexed
-        file_name = Path(file_path).name
+        if not file_path.exists():
+            raise FileNotFoundError(f"File not found: {file_path}")
 
-        existing_sources = {
-            chunk["metadata"]["source"]
+        if file_path.suffix.lower() not in SUPPORTED_EXTENSIONS:
+            raise ValueError(
+                f"Unsupported file format: {file_path.suffix}"
+            )
+
+        file_name = file_path.name
+
+        # Step 2: Calculate document hash
+        file_hash = self.calculate_file_hash(str(file_path))
+
+        # Check whether identical content is already indexed
+        existing_hashes = {
+            chunk["metadata"].get("file_hash")
             for chunk in self.vector_store.chunks
         }
 
-        if file_name in existing_sources:
+        if file_hash in existing_hashes:
             return {
                 "status": "already_indexed",
-                "message": "This document has already been indexed.",
+                "message": "This document content has already been indexed.",
                 "file": file_name,
                 "chunks_added": 0,
                 "total_vectors": self.vector_store.total_vectors(),
             }
+
+        # Step 2: Load the document
+        documents = load_document(file_path)
+
+        # Attach the content hash to document metadata
+        for document in documents:
+            document["metadata"]["file_hash"] = file_hash
 
         if not documents:
             return {
@@ -84,3 +113,38 @@ class DocumentIndexingService:
             "chunks_added": len(chunks),
             "total_vectors": self.vector_store.total_vectors(),
         }
+    def calculate_file_hash(self, file_path: str) -> str:
+        """Calculate the SHA-256 hash of a document."""
+
+        sha256_hash = hashlib.sha256()
+
+        with open(file_path, "rb") as file:
+            for byte_block in iter(
+                lambda: file.read(4096),
+                b"",
+            ):
+                sha256_hash.update(byte_block)
+
+        return sha256_hash.hexdigest()
+
+
+    def backfill_existing_hashes(self):
+        """Add SHA-256 hashes to previously indexed documents."""
+
+        uploads_directory = Path("data/uploads")
+        updated = False
+
+        for chunk in self.vector_store.chunks:
+            metadata = chunk["metadata"]
+            file_name = metadata["source"]
+            file_path = uploads_directory / file_name
+
+            if "file_hash" not in metadata and file_path.exists():
+                metadata["file_hash"] = self.calculate_file_hash(
+                    str(file_path)
+                )
+                updated = True
+
+        if updated:
+            self.vector_store.save(self.vector_db_directory)
+            print("Existing document hashes updated.")
