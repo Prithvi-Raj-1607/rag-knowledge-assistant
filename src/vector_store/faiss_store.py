@@ -90,6 +90,47 @@ class FAISSVectorStore:
 
         return self.index.ntotal
 
+    def delete_document(self, file_hash: str) -> int:
+        """Delete all chunks belonging to a document."""
+
+        if not file_hash:
+            raise ValueError("Document hash cannot be empty")
+
+        # Find chunks that should be retained
+        remaining_indices = [
+            index
+            for index, chunk in enumerate(self.chunks)
+            if chunk["metadata"].get("file_hash") != file_hash
+        ]
+
+        deleted_count = len(self.chunks) - len(remaining_indices)
+
+        if deleted_count == 0:
+            return 0
+
+        # Reconstruct embeddings for remaining chunks
+        remaining_embeddings = np.array([
+            self.index.reconstruct(index)
+            for index in remaining_indices
+        ], dtype=np.float32)
+
+        remaining_chunks = [
+            self.chunks[index]
+            for index in remaining_indices
+        ]
+
+        # Rebuild the FAISS index
+        self.index = faiss.IndexFlatIP(self.dimension)
+        self.chunks = []
+
+        if len(remaining_embeddings) > 0:
+            self.add_embeddings(
+                remaining_embeddings,
+                remaining_chunks,
+            )
+
+        return deleted_count
+
 
     def save(self, directory: str = "vector_db"):
         """Save the FAISS index and chunk metadata to disk."""

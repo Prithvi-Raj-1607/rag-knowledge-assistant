@@ -59,7 +59,8 @@ def health_check():
 
 @app.post("/upload")
 async def upload_document(file: UploadFile = File(...)):
-    extension = Path(file.filename or "").suffix.lower()
+    original_filename = Path(file.filename or "").name
+    extension = Path(original_filename).suffix.lower()
 
     if extension not in SUPPORTED_EXTENSIONS:
         raise HTTPException(
@@ -67,9 +68,17 @@ async def upload_document(file: UploadFile = File(...)):
             detail="Unsupported file format. Upload PDF, TXT or DOCX.",
         )
 
+    if not original_filename:
+        raise HTTPException(
+            status_code=400,
+            detail="Filename cannot be empty.",
+        )
+
     UPLOAD_DIRECTORY.mkdir(parents=True, exist_ok=True)
 
-    file_path = UPLOAD_DIRECTORY / Path(file.filename).name
+    # Generate a unique internal storage filename
+    storage_filename = f"{uuid4().hex}{extension}"
+    file_path = UPLOAD_DIRECTORY / storage_filename
 
     try:
         content = await file.read()
@@ -85,13 +94,19 @@ async def upload_document(file: UploadFile = File(...)):
     finally:
         await file.close()
 
-    # Automatically index the uploaded document
     try:
         indexing_result = indexing_service.index_document(
-            str(file_path)
+            str(file_path),
+            display_filename=original_filename,
         )
 
+        # Remove unnecessary files for duplicates or failed indexing
+        if indexing_result["status"] != "success":
+            file_path.unlink(missing_ok=True)
+
     except Exception as error:
+        file_path.unlink(missing_ok=True)
+
         raise HTTPException(
             status_code=500,
             detail=f"Document indexing failed: {str(error)}",
@@ -99,9 +114,10 @@ async def upload_document(file: UploadFile = File(...)):
 
     return {
         "message": "Document uploaded and processed.",
-        "filename": file_path.name,
+        "filename": original_filename,
+        "storage_filename": storage_filename,
         "file_type": extension,
-        "upload_status": "success",
+        "upload_status": indexing_result["status"],
         "indexing_result": indexing_result,
     }
 
@@ -113,23 +129,39 @@ def list_documents():
 
     for chunk in chunks:
         metadata = chunk["metadata"]
-        filename = metadata["source"]
+        file_hash = metadata.get("file_hash")
 
-        if filename not in documents:
-            documents[filename] = {
-                "filename": filename,
+        # Use the content hash as the unique document identifier
+        document_id = file_hash or metadata["source"]
+
+        if document_id not in documents:
+            documents[document_id] = {
+                "document_id": document_id,
+                "filename": metadata["source"],
                 "file_type": metadata["file_type"],
                 "total_chunks": 0,
             }
 
-        documents[filename]["total_chunks"] += 1
+        documents[document_id]["total_chunks"] += 1
 
     return {
         "total_documents": len(documents),
         "documents": list(documents.values()),
     }
 
+@app.delete("/documents/{document_id}")
+def delete_document(document_id: str):
+    """Delete an indexed document using its SHA-256 hash."""
 
+    result = indexing_service.delete_document(document_id)
+
+    if result["status"] == "not_found":
+        raise HTTPException(
+            status_code=404,
+            detail="Document not found.",
+        )
+
+    return result
 
 @app.post("/ask")
 def ask_question(request: QuestionRequest):

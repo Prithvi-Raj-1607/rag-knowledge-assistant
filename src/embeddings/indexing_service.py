@@ -38,7 +38,11 @@ class DocumentIndexingService:
         # Add hashes to previously indexed documents
         self.backfill_existing_hashes()
 
-    def index_document(self, file_path: str) -> dict:
+    def index_document(
+        self,
+        file_path: str,
+        display_filename: str | None = None,
+    ) -> dict:
         """Load, process and index a document."""
 
         # Step 1: Validate the document
@@ -52,7 +56,7 @@ class DocumentIndexingService:
                 f"Unsupported file format: {file_path.suffix}"
             )
 
-        file_name = file_path.name
+        file_name = display_filename or file_path.name
 
         # Step 2: Calculate document hash
         file_hash = self.calculate_file_hash(str(file_path))
@@ -75,9 +79,11 @@ class DocumentIndexingService:
         # Step 2: Load the document
         documents = load_document(file_path)
 
-        # Attach the content hash to document metadata
+        # Preserve original and internal filenames
         for document in documents:
             document["metadata"]["file_hash"] = file_hash
+            document["metadata"]["storage_filename"] = file_path.name
+            document["metadata"]["source"] = file_name
 
         if not documents:
             return {
@@ -136,8 +142,11 @@ class DocumentIndexingService:
 
         for chunk in self.vector_store.chunks:
             metadata = chunk["metadata"]
-            file_name = metadata["source"]
-            file_path = uploads_directory / file_name
+            storage_filename = metadata.get(
+                "storage_filename",
+                metadata["source"],
+            )
+            file_path = uploads_directory / storage_filename
 
             if "file_hash" not in metadata and file_path.exists():
                 metadata["file_hash"] = self.calculate_file_hash(
@@ -148,3 +157,54 @@ class DocumentIndexingService:
         if updated:
             self.vector_store.save(self.vector_db_directory)
             print("Existing document hashes updated.")
+
+    def delete_document(self, file_hash: str) -> dict:
+        """Delete an indexed document and its uploaded file."""
+
+    # Find the document before deleting its metadata
+        matching_chunks = [
+            chunk
+            for chunk in self.vector_store.chunks
+            if chunk["metadata"].get("file_hash") == file_hash
+        ]
+
+        if not matching_chunks:
+            return {
+                "status": "not_found",
+                "message": "Document not found.",
+                "chunks_deleted": 0,
+            }
+
+        metadata = matching_chunks[0]["metadata"]
+
+        storage_filename = metadata.get(
+            "storage_filename",
+            metadata["source"],
+        )
+
+        uploads_directory = Path("data/uploads")
+        file_path = uploads_directory / storage_filename
+
+        # Delete document embeddings and metadata
+        deleted_count = self.vector_store.delete_document(file_hash)
+
+        # Save updated vector database
+        self.vector_store.save(self.vector_db_directory)
+
+        # Delete physical file only if its content hash matches
+        file_deleted = False
+
+        if file_path.exists():
+            actual_hash = self.calculate_file_hash(str(file_path))
+
+            if actual_hash == file_hash:
+                file_path.unlink()
+                file_deleted = True
+
+        return {
+            "status": "success",
+            "message": "Document deleted successfully.",
+            "chunks_deleted": deleted_count,
+            "file_deleted": file_deleted,
+            "total_vectors": self.vector_store.total_vectors(),
+        }
